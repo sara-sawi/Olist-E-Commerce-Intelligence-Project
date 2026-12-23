@@ -1,0 +1,210 @@
+# Olist E-Commerce Data Warehouse (SQL Server)
+
+Design and SQL Server implementation of a small data warehouse built on the public
+[Olist Brazilian e-commerce dataset](https://www.kaggle.com/datasets/olistbr/brazilian-ecommerce).
+
+This repository is **Person 1's part** of a Data Management course project: the data design,
+the SQL Server DDL, the data dictionary and the supporting documentation. Loading the data
+(SSIS packages) is Person 2's part and is not in this repository yet.
+
+---
+
+## Status at a glance
+
+| Item | State |
+|---|---|
+| Source data (nine CSVs) | Committed in `01_Source_Data/` |
+| Design decisions and grains | Written, **proposed for team approval** |
+| DDL script (4 schemas, 31 tables) | Written and statically validated (see [Validation](#validation)) |
+| ERD | Generated from the DDL: `04_Documentation/Olist_ERD.md` |
+| Data dictionary | `04_Documentation/Olist_Data_Dictionary.xlsx` |
+| **Executed on a real SQL Server instance** | **Not yet.** The script has never been run against a database |
+| SSIS load packages | Not in this repository (Person 2) |
+| Open team decisions | 7 items, listed [below](#open-decisions-for-the-team) |
+
+The DDL is written to be run once against an empty database. Nothing in this repository
+has touched a live server, so the first real run is still an open task.
+
+---
+
+## Repository layout
+
+```
+Olist_ECommerce_DW/
+├── 01_Source_Data/                     nine source CSVs, unmodified
+├── 04_Documentation/
+│   ├── Olist_Data_Dictionary.xlsx      dictionary, relationships, data-quality notes
+│   ├── Olist_Data_Profiling_Report.md  row counts, duplicates, key checks, anomalies
+│   ├── Olist_Data_Design_Decisions.md  grain and key decisions, with evidence
+│   ├── Olist_SQL_Server_Implementation_Plan_v2.md  load order, SSIS plan, validation gates
+│   ├── Olist_SQL_Server_Implementation_v2.sql      the DDL to run (current version)
+│   ├── Olist_SQL_Server_Proposed_DDL.sql           first draft, superseded, kept for history
+│   ├── Olist_ERD.md                    ERD page (diagrams + grain reference)
+│   └── Olist_ERD_*.svg / .png          overview, core and mart diagrams
+└── 05_Scripts/
+    ├── ddl_model.py                    parses the DDL into tables, columns and keys
+    ├── validate_ddl.py                 static checks: keys, types, fit against the CSVs
+    └── generate_erd.py                 regenerates the ERD diagrams from the DDL
+```
+
+---
+
+## Source data
+
+Nine CSV files, 1,550,922 data rows in total, loaded unmodified.
+
+| File | Rows | Columns | Grain |
+|---|---:|---:|---|
+| `olist_customers_dataset.csv` | 99,441 | 5 | one customer record |
+| `olist_geolocation_dataset.csv` | 1,000,163 | 5 | one ZIP-prefix coordinate row (not unique) |
+| `olist_order_items_dataset.csv` | 112,650 | 7 | one item line inside an order |
+| `olist_order_payments_dataset.csv` | 103,886 | 5 | one payment record for an order |
+| `olist_order_reviews_dataset.csv` | 99,224 | 7 | one review row |
+| `olist_orders_dataset.csv` | 99,441 | 8 | one order |
+| `olist_products_dataset.csv` | 32,951 | 9 | one product |
+| `olist_sellers_dataset.csv` | 3,095 | 4 | one seller |
+| `product_category_name_translation.csv` | 71 | 2 | Portuguese to English category label |
+
+Facts that shape the design (all verified in `Olist_Data_Profiling_Report.md`):
+
+- An order can contain several items, and the items of one order can come from different
+  sellers. Order `002f98c0f7efd42638ed6100ca699b42` has two items from two different sellers.
+  This is why the item fact is one row per item, not one row per order.
+- There is no quantity column anywhere in the dataset. `order_item_id` is a line number,
+  so item price is a line amount and must not be multiplied by a made-up quantity.
+- `customer_unique_id` repeats; `customer_id` is the unique customer record.
+- Reviews: `review_id` alone repeats (789 groups, 814 excess rows); `review_id + order_id`
+  is unique. 775 orders have no item rows.
+- Geolocation has 261,831 exact duplicate rows and repeated ZIP prefixes, so it stays in
+  raw staging with no key.
+- Timestamps are naive `YYYY-MM-DD HH:MM:SS` with no timezone marker.
+- `product_category_name_translation.csv` is the only file with a UTF-8 BOM. The first
+  column header reads `\ufeffproduct_category_name` unless the reader strips it.
+
+---
+
+## Warehouse design
+
+Four schemas, 31 tables. `04_Documentation/Olist_ERD.md` has the diagrams.
+
+| Schema | Purpose | Tables |
+|---|---|---|
+| `audit` | run log and rejected rows | `ETLRun`, `ETLRowError`, `SourceColumnMapSnapshot` |
+| `raw` | faithful landing area: one table per CSV, every field `NVARCHAR(MAX)` and nullable, no keys | 9 |
+| `core` | typed relational model with primary and foreign keys | 8 |
+| `mart` | star schema for reporting | 7 dimensions, 4 facts |
+
+### `core` tables and grains
+
+| Table | One row means | Key |
+|---|---|---|
+| `Customer` | one customer record | `customer_id` |
+| `Seller` | one seller record | `seller_id` |
+| `ProductCategory` | one Portuguese category label | `product_category_name` |
+| `Product` | one product | `product_id` |
+| `OrderHeader` | one order | `order_id` |
+| `OrderItem` | one item line in an order | (`order_id`, `order_item_id`) |
+| `OrderPayment` | one payment record for an order | (`order_id`, `payment_sequential`) |
+| `OrderReview` | one review row | (`review_id`, `order_id`) |
+
+### `mart` facts and grains
+
+| Fact | One row means | Measures |
+|---|---|---|
+| `FactOrderItem` | one item line | `ItemPrice`, `FreightValue`, `ItemLineCount = 1` |
+| `FactPayment` | one payment record | `PaymentValue`, `PaymentInstallments`, `PaymentRowCount = 1` |
+| `FactReview` | one review row | `ReviewScore`, `ReviewRowCount = 1` |
+| `FactOrderDelivery` | one order | `DeliveryDays`, `DaysLate`, `OrderCount = 1` |
+
+Dimensions: `DimDate` (`DateKey` = `YYYYMMDD`, 0 = unknown), `DimCustomer`, `DimSeller`,
+`DimProductCategory`, `DimProduct`, `DimOrderStatus`, `DimPaymentType`.
+
+**Do not join the facts to each other.** Payments and reviews have several rows per order,
+so joining them onto item rows multiplies item amounts and review counts. Delivery metrics
+belong to `FactOrderDelivery`, which is at order grain.
+
+---
+
+## Running the DDL
+
+1. In SQL Server Management Studio (or Azure Data Studio), create an empty database, for
+   example `OlistDW`. The script does not create a database.
+2. Open `04_Documentation/Olist_SQL_Server_Implementation_v2.sql` **in that database's
+   context** (the script contains no `USE` statement).
+3. Run the whole file. It contains `GO` batch separators, so run it as a script rather than
+   statement by statement.
+4. Expected result on a clean database: 4 schemas, 31 tables, the declared keys, and the
+   unknown members (`key = 0`) in `mart.DimDate`, `DimCustomer`, `DimSeller`, `DimProduct`,
+   `DimProductCategory`, `DimOrderStatus` and `DimPaymentType`.
+
+The script is written to be safe to rerun: it creates only missing objects and never drops
+data. If an older object with the same name already exists, the script skips it, so compare
+and migrate that object deliberately instead of assuming v2 was applied.
+
+SQL Server 2016 or later is assumed.
+
+---
+
+## Validation
+
+`05_Scripts/validate_ddl.py` parses the DDL and checks it against the source CSVs.
+Current result: **284 checks, no findings.**
+
+What it checks:
+
+- every table has a primary key (raw staging is intentionally keyless), and no object or
+  constraint name is duplicated;
+- every foreign key points at an existing table and column, that table is created earlier in
+  the script, and the referenced columns are a primary or unique key of it (SQL Server
+  error 1753 otherwise);
+- foreign key column types match the referenced column types exactly;
+- every `raw` table's columns match its CSV header spelling and order;
+- every CSV column has a typed destination, except geolocation, which is documented as
+  deliberately left in raw staging;
+- every `NOT NULL` column has no blank values in the snapshot;
+- character widths, `DECIMAL` precision and integer ranges fit the observed values.
+
+Also checked once, outside the script: the whole file parses as T-SQL in 44 `GO` batches
+without a syntax error. The parser treats the `IF NOT EXISTS ... BEGIN ... END` seed blocks as
+opaque text, so those six blocks were read and checked by hand.
+
+What has **not** been checked:
+
+- The script has never been executed against a real SQL Server instance, so errors that only
+  appear at run time (permissions, collation, `IDENTITY_INSERT` behaviour on an existing
+  database, disk and filegroup settings) are still unknown.
+- No data has been loaded, so no row counts, key enforcement or measure totals have been
+  confirmed in a database.
+- The ERD is generated from the DDL text, not from a live database diagram, so it reflects
+  the script's intent rather than a server's actual state.
+
+---
+
+## Open decisions for the team
+
+These need a decision before the model is treated as final. They are also listed as a
+checklist in `Olist_Data_Design_Decisions.md`.
+
+1. Approve `review_id + order_id` as the review key, and the item and payment composite keys.
+2. Approve enforcing the checked foreign keys in `core`.
+3. Confirm the source timezone and the meaning of the timestamps before any UTC conversion,
+   date-order rule or delivery KPI is treated as final.
+4. Confirm the currency or unit of the money columns, and whether zero payment, freight,
+   installment and weight values are acceptable. The DDL assumes no currency.
+5. Confirm that the two untranslated categories stay Portuguese with a NULL English name,
+   and that blank product categories stay NULL.
+6. Decide whether geolocation is needed in the analytical model, and if so at what grain.
+7. Approve the nullability and text-size choices as a contract for future files.
+
+---
+
+## Next steps
+
+1. Run the DDL on a real SQL Server instance and fix anything it rejects. This is the first
+   item that cannot be done on paper.
+2. Generate the database diagram in SSMS after the first successful run and compare it with
+   `Olist_ERD_core` and `Olist_ERD_mart`.
+3. Build the SSIS load in the order given in `Olist_SQL_Server_Implementation_Plan_v2.md`
+   (Person 2), including the `audit` run log and the error table.
+4. Reconcile row counts per table against the source counts above once data is loaded.
+5. Settle the seven open decisions and update the design documents with the answers.

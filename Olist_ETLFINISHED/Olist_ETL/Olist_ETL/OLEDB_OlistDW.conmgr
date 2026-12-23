@@ -1,0 +1,12 @@
+﻿<?xml version="1.0"?>
+<DTS:ConnectionManager xmlns:DTS="www.microsoft.com/SqlServer/Dts"
+  DTS:ObjectName="OLEDB_OlistDW"
+  DTS:DTSID="{57C79696-D290-47F7-9704-F7DC20EB1E6E}"
+  DTS:CreationName="OLEDB">
+  <DTS:ObjectData>
+    <DTS:ConnectionManager
+      DTS:ConnectRetryCount="1"
+      DTS:ConnectRetryInterval="5"
+      DTS:ConnectionString="Data Source=localhost\SQLEXPRESS;Initial Catalog=OlistDW;Provider=MSOLEDBSQL.1;Integrated Security=SSPI;Auto Translate=False;Application Name=SSIS-Olist_ETL-{57C79696-D290-47F7-9704-F7DC20EB1E6E}localhost\SQLEXPRESS.OlistDW;" />
+  </DTS:ObjectData>
+</DTS:ConnectionManager>
