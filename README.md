@@ -6,7 +6,6 @@
 
 A data management project featuring a SQL Server data warehouse, an ETL workflow, and an interactive Power BI dashboard built around the public Olist dataset.
 
-[Dashboard Preview](#dashboard-preview) · [Project Overview](#project-overview) · [Getting Started](#getting-started)
 
 </div>
 
@@ -16,15 +15,18 @@ A data management project featuring a SQL Server data warehouse, an ETL workflow
 
 ### Overview
 
-![Olist dashboard overview](assets/dashboard/overview.png)
-
-### Customer Insights
-
-![Customer analysis dashboard](assets/dashboard/customers.png)
+<img width="1222" height="682" alt="Overview" src="https://github.com/user-attachments/assets/12c9ae80-2eab-42ff-b8b5-aec126a726d9" />
 
 ### Sales Analysis
 
-![Sales analysis dashboard](assets/dashboard/sales-analysis.png)
+<img width="1220" height="705" alt="Sales Analysis" src="https://github.com/user-attachments/assets/cf70ee74-8ade-4762-952d-397a63aa9225" />
+
+### Customer Insights
+
+<img width="1222" height="703" alt="Customers" src="https://github.com/user-attachments/assets/853fc80a-75e5-4cb9-9629-69f51aa268ac" />
+
+
+
 
 ---
 
